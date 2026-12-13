@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>系外行星凌日模擬器 Exoplanet Transit</title>
+<meta name="description" content="凌日光變曲線模擬：深度 (Rp/Rs)²、持續時間、撞擊參數、臨邊昏暗與擬合挑戰。">
+<style>
+:root{--bg:#070b16;--panel:#101830;--panel2:#0b1226;--ink:#eef2ff;--mut:#9fb0d8;--acc:#ffb454;--acc2:#4fd8c8;--bad:#ff7a8a;--line:#26335e;--radius:16px}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1000px 500px at 80% -10%,#1d2a5e 0,transparent 60%),var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.55}
+.wrap{max-width:1120px;margin:0 auto;padding:18px 14px 40px}
+header h1{margin:.2em 0 .1em;font-size:clamp(1.6rem,5vw,2.5rem);letter-spacing:.02em}
+header h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.18em;text-transform:uppercase}
+.sub{color:var(--mut);max-width:46em;margin:.3em 0 1em}
+.grid{display:grid;gap:14px;grid-template-columns:1fr}
+@media(min-width:900px){.grid{grid-template-columns:1.55fr 1fr}.grid .wide{grid-column:1/-1}}
+.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+.card h2{margin:.1em 0 .6em;font-size:1.05rem;color:var(--acc2)}
+canvas{display:block;width:100%;height:auto;background:#05070f;border:1px solid var(--line);border-radius:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+button{background:#1a2650;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:.95rem}
+button:hover,button.on{background:var(--acc);color:#201304;border-color:var(--acc);font-weight:700}
+button.alt.on{background:var(--acc2);border-color:var(--acc2)}
+label.ctl{display:block;margin:14px 0 4px;color:var(--mut);font-size:.92rem}
+label.ctl b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+.check{display:flex;gap:8px;align-items:center;margin:10px 0;color:var(--mut)}
+.check input{width:20px;height:20px;accent-color:var(--acc2)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}
+.stat{background:#0a1128;border:1px solid var(--line);border-radius:12px;padding:10px}
+.stat .k{color:var(--mut);font-size:.8rem}.stat .v{font-size:1.25rem;font-weight:800;font-variant-numeric:tabular-nums}
+.stat .u{color:var(--mut);font-size:.8rem}
+.note{color:var(--mut);font-size:.9rem}
+.warn{border-left:4px solid var(--acc);padding:6px 10px;background:#1a1608;border-radius:0 8px 8px 0}
+details{margin-top:8px}summary{cursor:pointer;color:var(--acc2);font-weight:700;padding:6px 0}
+footer{color:var(--mut);font-size:.85rem;margin-top:22px;border-top:1px solid var(--line);padding-top:14px}
+.score{font-size:1.6rem;font-weight:900;color:var(--acc)}
+.hidden{display:none!important}
+code{background:#0a1128;padding:1px 6px;border-radius:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1><span class="en">Exoplanet Transit Photometry</span>系外行星凌日模擬器</h1>
+<p class="sub">行星從恆星前方經過時，會擋住一小部分星光。望遠鏡量到的不是行星的影像，而是亮度隨時間的微小凹陷——<b>光變曲線</b>。調整行星大小、軌道週期與撞擊參數，看凹陷如何改變；再挑戰從一條「觀測曲線」反推出隱藏行星。</p>
+</header>
+
+<div class="grid">
+<section class="card">
+<h2>🪐 凌日動畫（示意，非等比例時間）</h2>
+<canvas id="scene" width="860" height="380" aria-label="恆星與行星凌日動畫"></canvas>
+<div class="row">
+<button id="playBtn" class="on" type="button">⏸ 暫停</button>
+<button id="speedBtn" type="button">速度 ×1</button>
+<span class="note" id="phaseNote">相位 0.00</span>
+</div>
+<h2 style="margin-top:14px">📉 光變曲線（相對流量）</h2>
+<canvas id="curve" width="860" height="340" aria-label="凌日光變曲線"></canvas>
+<p class="note">橫軸為距凌日中心的小時數，縱軸為相對流量（凌日外 = 1）。縱軸自動縮放——地球型凌日只有約 <b>84 ppm</b>（0.0084%），肉眼與一般望遠鏡都看不見，需太空望遠鏡的精密測光。</p>
+<div class="stats" id="stats"></div>
+</section>
+
+<section class="card">
+<h2>🎛️ 行星與軌道參數</h2>
+<div class="row" id="presets" aria-label="範例預設"></div>
+
+<label class="ctl" for="rp">行星半徑 Rp <b id="rpVal"></b></label>
+<input id="rp" type="range" min="0.5" max="20" step="0.1" value="11">
+<label class="ctl" for="period">軌道週期 P（對數刻度） <b id="periodVal"></b></label>
+<input id="period" type="range" min="0" max="1000" step="1" value="260">
+<label class="ctl" for="impact">撞擊參數 b（0=正中央，1=擦邊） <b id="impactVal"></b></label>
+<input id="impact" type="range" min="0" max="1.2" step="0.01" value="0.2">
+
+<label class="check"><input id="limb" type="checkbox" checked> 臨邊昏暗（limb darkening，線性近似）</label>
+<label class="ctl" for="limbU">臨邊昏暗係數 u <b id="limbUVal"></b></label>
+<input id="limbU" type="range" min="0" max="0.9" step="0.05" value="0.6">
+<label class="check"><input id="noise" type="checkbox"> 加入觀測雜訊</label>
+<label class="ctl" for="noiseLvl">雜訊水準（每點，ppm） <b id="noiseLvlVal"></b></label>
+<input id="noiseLvl" type="range" min="20" max="3000" step="20" value="400">
+
+<p class="note warn">恆星固定為類太陽恆星（1 R☉、1 M☉）。行星繪製半徑有最小像素下限以便看見，小行星實際比例比圖中更小；動畫速度經大幅加速。</p>
+
+<details open>
+<summary>🔭 原理說明</summary>
+<p><b>深度：</b>凌日深度 δ ≈ (Rp/Rs)²。木星半徑約太陽的 1/10，深度約 1%；地球只有太陽的 1/109，深度約 84 ppm。所以凌日法特別容易找到「大行星、短週期」的熱木星，存在明顯的選擇偏差。</p>
+<p><b>持續時間：</b>由週期（經克卜勒第三定律得軌道半徑）、恆星大小與撞擊參數 b 決定。b 越大，行星走的弦越短、持續時間越短；b 接近 1 時變成 V 形的掠過式凌日，深度也變淺。</p>
+<p><b>臨邊昏暗：</b>恆星邊緣比中心暗，行星在中心擋住的光較多，使凹陷底部呈 U 形而非平底。本站以線性模型 I(μ)=1−u(1−μ) 近似。</p>
+<p><b>退化性：</b>只看一條曲線，半徑、b 與臨邊昏暗彼此糾纏；週期則靠多次凌日的間隔量得最準。挑戰模式因此顯示兩次凌日，讓你用間隔定週期、用深度定半徑。</p>
+</details>
+</section>
+
+<section class="card wide">
+<h2>🏆 挑戰模式：擬合隱藏行星</h2>
+<p class="note">下方橘色點是「觀測」到的光變曲線（含雜訊，隱藏一顆氣態巨行星，b 已知並標示）。拖動猜測滑桿，讓青色模型曲線貼合觀測點，再按「評分」。分數依模型與真值曲線的均方根殘差計算。</p>
+<canvas id="challengeCurve" width="1100" height="360" aria-label="挑戰模式觀測與模型曲線"></canvas>
+<div class="grid" style="grid-template-columns:1fr">
+<div>
+<label class="ctl" for="guessRp">猜測半徑 Rp <b id="guessRpVal"></b></label>
+<input id="guessRp" type="range" min="2" max="20" step="0.1" value="8">
+<label class="ctl" for="guessP">猜測週期 P <b id="guessPVal"></b></label>
+<input id="guessP" type="range" min="0.5" max="10" step="0.01" value="3">
+</div>
+</div>
+<div class="row">
+<button id="newChallenge" type="button">🎲 新題目</button>
+<button id="scoreBtn" type="button">評分</button>
+<button id="revealBtn" type="button">公布答案</button>
+<span id="challengeInfo" class="note"></span>
+</div>
+<p id="scoreOut" aria-live="polite"></p>
+</section>
+</div>
+
+<footer>
+<p><b>近似與免責聲明：</b>本站為教學示意。模型假設圓軌道、類太陽恆星、梯形凌日形狀加線性臨邊昏暗的簡化修正，未包含偏心軌道、大氣、恆星活動（黑子）、第三光污染、相對論與真實儀器系統誤差；預設範例為約略量級而非星表精確值。動畫時間與小行星繪製大小非等比例。內容不構成任何研究或觀測建議。</p>
+</footer>
+</div>
+
+<script>
+'use strict';
+/* ---------- core math (pure, testable) ---------- */
+var RS_EARTH = 109.2;          // solar radius in Earth radii
+var RS_AU = 0.00465047;        // solar radius in AU
+function clamp(x,a,b){return Math.min(b,Math.max(a,x));}
+function depth(rpEarth, rsSolar){ var k=rpEarth/((rsSolar||1)*RS_EARTH); return k*k; }
+function depthPpm(rpEarth, rsSolar){ return depth(rpEarth,rsSolar)*1e6; }
+function semiMajorAU(periodDays, starMass){ var py=periodDays/365.25; return Math.cbrt(py*py*(starMass||1)); }
+/* total duration T14 (hours): (P/pi)*asin(Rs/a * sqrt((1+k)^2-b^2)), circular orbit, i~90deg */
+function durationHours(periodDays, rpEarth, b, rsSolar, starMass){
+  var k=rpEarth/((rsSolar||1)*RS_EARTH);
+  if(b>=1+k) return 0;
+  var a=semiMajorAU(periodDays,starMass), rs=(rsSolar||1)*RS_AU;
+  var arg=clamp(rs/a*Math.sqrt(Math.max(0,(1+k)*(1+k)-b*b)),0,1);
+  return periodDays/Math.PI*Math.asin(arg)*24;
+}
+/* flat-bottom duration T23 (hours); 0 for grazing (b>1-k) */
+function flatDurationHours(periodDays, rpEarth, b, rsSolar, starMass){
+  var k=rpEarth/((rsSolar||1)*RS_EARTH);
+  if(b>=1-k) return 0;
+  var a=semiMajorAU(periodDays,starMass), rs=(rsSolar||1)*RS_AU;
+  var arg=clamp(rs/a*Math.sqrt(Math.max(0,(1-k)*(1-k)-b*b)),0,1);
+  return periodDays/Math.PI*Math.asin(arg)*24;
+}
+function mulberry32(seed){ var s=seed>>>0; return function(){ s=(s+0x6D2B79F5)>>>0; var t=s; t=Math.imul(t^(t>>>15),t|1); t^=t+Math.imul(t^(t>>>7),t|61); return ((t^(t>>>14))>>>0)/4294967296; }; }
+function gauss(rng){ return (rng()+rng()+rng()+rng()-2)*1.732; } // approx N(0,1)
+
+/* relative flux at time tDays (transits centred at t = n*period).
+   params: {rp, period, b, limb(bool), u} — trapezoid + simple linear limb darkening. */
+function fluxAt(tDays, p){
+  var P=p.period, dt=((tDays%P)+P*1.5)%P-P/2;      // signed days from nearest transit centre
+  var T14=durationHours(P,p.rp,p.b)/24;
+  if(T14<=0 || Math.abs(dt)>=T14/2) return 1;
+  var T23=flatDurationHours(P,p.rp,p.b)/24;
+  var k=p.rp/RS_EARTH;
+  var peak=clamp((1+k-p.b)/(2*k),0,1);              // grazing transits never reach full depth
+  var frac;
+  if(T23>0 && Math.abs(dt)<=T23/2) frac=1;
+  else if(T23>0) frac=(T14/2-Math.abs(dt))/((T14-T23)/2);
+  else frac=1-Math.abs(dt)/(T14/2);                 // V-shaped grazing
+  frac=clamp(frac,0,1)*peak;
+  var d=depth(p.rp);
+  if(p.limb){
+    var u=(p.u==null?0.6:p.u), s=clamp(dt/(T14/2),-1,1);
+    var r2=clamp(p.b*p.b+(1-p.b*p.b)*s*s,0,1), mu=Math.sqrt(1-r2);
+    d*= (1-u*(1-mu))/(1-u/3);                        // normalised linear limb darkening
+  }
+  return 1-d*frac;
+}
+function generateLightCurve(p, n, windowDays, noisePpm, rng){
+  n=n||400; var out=[], r=rng||mulberry32(12345);
+  for(var i=0;i<n;i++){
+    var t=-windowDays/2 + windowDays*(n===1?0.5:i/(n-1));
+    var f=fluxAt(t,p);
+    if(noisePpm) f+=gauss(r)*noisePpm*1e-6;
+    out.push({t:t,flux:f});
+  }
+  return out;
+}
+/* fit quality of guess vs truth over two truth periods, noiseless */
+function residualRms(guess, truth, n){
+  n=n||800; var win=2*truth.period, sum=0;
+  for(var i=0;i<n;i++){
+    var t=-win/2+win*i/(n-1);
+    var d=fluxAt(t,guess)-fluxAt(t,truth); sum+=d*d;
+  }
+  return Math.sqrt(sum/n);
+}
+function scoreFit(guess, truth){
+  var rms=residualRms(guess,truth);
+  var scale=Math.max(depth(truth.rp)*0.18,1e-6);
+  var score=100*Math.exp(-Math.pow(rms/scale,2));
+  return {score:score, rms:rms, rmsPpm:rms*1e6};
+}
+function periodFromSlider(v){ return 0.5*Math.pow(400/0.5, v/1000); }   // 0.5..400 d log
+function sliderFromPeriod(p){ return Math.round(1000*Math.log(p/0.5)/Math.log(400/0.5)); }
+
+var PRESETS={
+  '熱木星':{rp:11,period:3,b:0.2,note:'木星大小、3 天一圈：深度約 1%，最容易被發現的一類。'},
+  'HD 209458 b（約）':{rp:15,period:3.52,b:0.5,note:'首顆確認凌日的系外行星，半徑約 1.4 木星半徑（約略值）。'},
+  '海王星型':{rp:3.9,period:30,b:0.1,note:'海王星大小：深度約 0.13%。'},
+  '超級地球':{rp:2,period:20,b:0.1,note:'2 倍地球半徑：深度約 340 ppm。'},
+  '地球型':{rp:1,period:365,b:0.3,note:'地球繞太陽：深度僅約 84 ppm、一年一次、持續約 13 小時。'},
+  '掠過式':{rp:11,period:5,b:1.0,note:'b=1 擦邊而過：V 形凹陷，深度與持續時間都縮水。'}
+};
+
+/* ---------- state & UI ---------- */
+var state={rp:11,period:3,b:0.2,limb:true,u:0.6,noise:false,noisePpm:400,
+           playing:true,speed:1,phase:0,presetNote:''};
+var challenge={truth:null,guess:{rp:8,period:3},revealed:false,lastScore:null,obs:[]};
+
+function $(id){return document.getElementById(id);}
+function fmt(x,d){return Number(x).toFixed(d==null?2:d);}
+function params(){return {rp:state.rp,period:state.period,b:state.b,limb:state.limb,u:state.u};}
+
+var _ctxCache={};function ctxOf(id){ if(id in _ctxCache) return _ctxCache[id]; var c=$(id),x=null; if(c&&c.getContext){try{x=c.getContext('2d');}catch(e){x=null;}} _ctxCache[id]=x; return x; }
+
+function drawScene(){
+  var c=$('scene'),x=ctxOf('scene'); if(!x) return;
+  var W=c.width,H=c.height,cx=W/2,cy=H/2,R=Math.min(W,H)*0.36;
+  x.clearRect(0,0,W,H);
+  // background stars (deterministic)
+  var rng=mulberry32(7); x.fillStyle='rgba(200,215,255,.7)';
+  for(var i=0;i<90;i++){ x.fillRect(rng()*W,rng()*H,1.6,1.6); }
+  // orbit chord line
+  x.strokeStyle='rgba(159,176,216,.35)';x.setLineDash([5,6]);x.beginPath();
+  x.moveTo(20,cy+state.b*R);x.lineTo(W-20,cy+state.b*R);x.stroke();x.setLineDash([]);
+  // star with limb darkening gradient
+  var g=x.createRadialGradient(cx,cy,R*0.1,cx,cy,R);
+  if(state.limb){ g.addColorStop(0,'#fff6d8');g.addColorStop(0.7,'#ffd166');g.addColorStop(1,'#e07b2a'); }
+  else{ g.addColorStop(0,'#ffe9a8');g.addColorStop(1,'#ffcf5e'); }
+  x.fillStyle=g;x.beginPath();x.arc(cx,cy,R,0,7);x.fill();
+  x.strokeStyle='rgba(255,180,84,.8)';x.stroke();
+  // planet: phase 0 = transit centre; sweep x across chord, wrap around behind star dimmed
+  var ph=state.phase; // -0.5..0.5 of orbit, 0 at transit
+  var ang=ph*Math.PI*2;
+  var px=cx+Math.sin(ang)*(R*2.6), py=cy+state.b*R*Math.cos(ang*0+0)+ (Math.cos(ang)>0?0:0);
+  py=cy+state.b*R; // keep chord height for readability (schematic)
+  var inFront=Math.cos(ang)>0;
+  var pr=Math.max(3, state.rp/RS_EARTH*R);
+  x.globalAlpha=inFront?1:0.25;
+  x.fillStyle='#101830';x.beginPath();x.arc(px,py,pr,0,7);x.fill();
+  x.strokeStyle='#4fd8c8';x.lineWidth=2;x.stroke();x.lineWidth=1;x.globalAlpha=1;
+  x.fillStyle='#9fb0d8';x.font='15px system-ui';
+  x.fillText('類太陽恆星 1 R☉',cx-R,cy-R-12);
+  x.fillStyle='#4fd8c8';
+  x.fillText('行星 '+fmt(state.rp,1)+' R⊕'+(pr<=3.01?'（已放大顯示）':''),clamp(px-40,8,W-190),py-pr-10);
+  $('phaseNote').textContent='相位 '+fmt(ph,2)+(inFront?'（行星在恆星前方）':'（行星在恆星後方）');
+}
+
+function plotCurve(canvasId, series, xLabel){
+  var c=$(canvasId),x=ctxOf(canvasId); if(!x) return;
+  var W=c.width,H=c.height,padL=74,padR=16,padT=18,padB=42;
+  x.clearRect(0,0,W,H);
+  var xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
+  series.forEach(function(s){ s.points.forEach(function(p){
+    xmin=Math.min(xmin,p.t);xmax=Math.max(xmax,p.t);
+    ymin=Math.min(ymin,p.flux);ymax=Math.max(ymax,p.flux); });});
+  if(!isFinite(xmin)) return;
+  var span=Math.max(ymax-ymin,1e-5); ymin-=span*0.25; ymax+=span*0.35;
+  function X(t){return padL+(t-xmin)/(xmax-xmin)*(W-padL-padR);}
+  function Y(f){return padT+(ymax-f)/(ymax-ymin)*(H-padT-padB);}
+  x.strokeStyle='#26335e';x.fillStyle='#9fb0d8';x.font='13px system-ui';
+  for(var i=0;i<=4;i++){
+    var f=ymin+(ymax-ymin)*i/4, y=Y(f);
+    x.beginPath();x.moveTo(padL,y);x.lineTo(W-padR,y);x.stroke();
+    x.fillText(f.toFixed(span<0.002?5:4),6,y+4);
+    var t=xmin+(xmax-xmin)*i/4;
+    x.fillText(fmt(t,Math.abs(xmax-xmin)<3?2:1),X(t)-12,H-18);
+  }
+  x.fillText(xLabel,W/2-40,H-2);
+  series.forEach(function(s){
+    x.strokeStyle=s.color;x.fillStyle=s.color;x.lineWidth=s.width||2;
+    if(s.dots){ s.points.forEach(function(p){x.beginPath();x.arc(X(p.t),Y(p.flux),2.2,0,7);x.fill();}); }
+    else{ x.beginPath(); s.points.forEach(function(p,j){ j?x.lineTo(X(p.t),Y(p.flux)):x.moveTo(X(p.t),Y(p.flux)); }); x.stroke(); }
+    x.lineWidth=1;
+  });
+}
+
+function renderStats(){
+  var d=depth(state.rp), dur=durationHours(state.period,state.rp,state.b);
+  var flat=flatDurationHours(state.period,state.rp,state.b);
+  var ingress=Math.max(0,(dur-flat)/2*60);
+  var items=[
+    ['凌日深度',fmt(d*100,d*100<0.01?4:3),'%'],
+    ['深度',fmt(d*1e6,d*1e6<1000?0:0),'ppm'],
+    ['持續時間 T14',fmt(dur,2),'小時'],
+    ['平底時間 T23',fmt(flat,2),'小時'],
+    ['入凌時間',fmt(ingress,1),'分鐘'],
+    ['軌道半徑 a',fmt(semiMajorAU(state.period),3),'AU'],
+    ['深度／雜訊',state.noise?fmt(d*1e6/state.noisePpm,1):'—','σ/點']
+  ];
+  $('stats').innerHTML=items.map(function(it){
+    return '<div class="stat"><div class="k">'+it[0]+'</div><div class="v">'+it[1]+' <span class="u">'+it[2]+'</span></div></div>';
+  }).join('');
+}
+
+function render(){
+  $('rpVal').textContent=fmt(state.rp,1)+' R⊕';
+  $('periodVal').textContent=fmt(state.period,state.period<10?2:0)+' 天';
+  $('impactVal').textContent=fmt(state.b,2);
+  $('limbUVal').textContent=fmt(state.u,2);
+  $('noiseLvlVal').textContent=state.noisePpm+' ppm';
+  drawScene(); renderStats();
+  var durD=Math.max(durationHours(state.period,state.rp,state.b)/24,0.02);
+  var win=clamp(durD*5,0.05,Math.min(state.period,40));
+  var curve=generateLightCurve(params(),520,win,state.noise?state.noisePpm:0,mulberry32(999));
+  plotCurve('curve',[{points:curve.map(function(p){return{t:p.t*24,flux:p.flux};}),color:'#ffb454'}],'距凌日中心（小時）');
+  renderChallenge();
+}
+
+function loadPreset(name){
+  var p=PRESETS[name]; if(!p) return false;
+  state.rp=p.rp;state.period=p.period;state.b=p.b;state.presetNote=p.note;
+  $('rp').value=p.rp;$('period').value=sliderFromPeriod(p.period);$('impact').value=p.b;
+  Array.prototype.forEach.call($('presets').children,function(btn){
+    btn.classList.toggle('on',btn.textContent===name);});
+  render(); return true;
+}
+
+/* ---------- challenge ---------- */
+function newChallenge(rng){
+  var r=rng||Math.random;
+  challenge.truth={rp:6+r()*10, period:1.5+r()*4.5, b:0.1+r()*0.5, limb:true, u:0.6};
+  challenge.revealed=false; challenge.lastScore=null;
+  challenge.obs=generateLightCurve(challenge.truth,700,2*challenge.truth.period,600,mulberry32((r()*1e9)|0));
+  $('scoreOut').textContent='';
+  renderChallenge();
+  return challenge.truth;
+}
+function guessParams(){
+  return {rp:challenge.guess.rp,period:challenge.guess.period,
+          b:challenge.truth?challenge.truth.b:0.3,limb:true,u:0.6};
+}
+function renderChallenge(){
+  if(!challenge.truth) return;
+  $('guessRpVal').textContent=fmt(challenge.guess.rp,1)+' R⊕';
+  $('guessPVal').textContent=fmt(challenge.guess.period,2)+' 天';
+  $('challengeInfo').textContent='已知 b = '+fmt(challenge.truth.b,2)+'，觀測雜訊約 600 ppm/點，顯示兩個週期。';
+  var model=generateLightCurve(guessParams(),700,2*challenge.truth.period,0);
+  var series=[{points:challenge.obs,color:'#ffb454',dots:true},
+              {points:model,color:'#4fd8c8',width:2}];
+  if(challenge.revealed) series.push({points:generateLightCurve(challenge.truth,700,2*challenge.truth.period,0),color:'#ff7a8a',width:1});
+  plotCurve('challengeCurve',series,'時間（天）');
+}
+function scoreChallenge(){
+  if(!challenge.truth) return null;
+  var res=scoreFit(guessParams(),challenge.truth);
+  challenge.lastScore=res;
+  var verdict=res.score>90?'🎯 幾乎完美！':res.score>70?'👍 很接近了':res.score>40?'🙂 有方向，再微調':'🔍 還差不少——先對齊兩次凌日的間隔定週期，再用深度定半徑';
+  $('scoreOut').innerHTML='<span class="score">'+fmt(res.score,1)+' 分</span>　殘差 RMS 約 '+fmt(res.rmsPpm,0)+' ppm。'+verdict;
+  return res;
+}
+function revealChallenge(){
+  challenge.revealed=true; renderChallenge();
+  if(challenge.truth) $('scoreOut').innerHTML='答案：Rp = '+fmt(challenge.truth.rp,1)+' R⊕，P = '+fmt(challenge.truth.period,2)+' 天，b = '+fmt(challenge.truth.b,2)+'（紅線為真值曲線）。';
+  return challenge.truth;
+}
+
+/* ---------- wiring ---------- */
+function init(){
+  var box=$('presets');
+  Object.keys(PRESETS).forEach(function(name){
+    var b=document.createElement('button');b.type='button';b.textContent=name;
+    b.title=PRESETS[name].note;
+    b.addEventListener('click',function(){loadPreset(name);});
+    box.appendChild(b);
+  });
+  $('rp').addEventListener('input',function(e){state.rp=+e.target.value;render();});
+  $('period').addEventListener('input',function(e){state.period=periodFromSlider(+e.target.value);render();});
+  $('impact').addEventListener('input',function(e){state.b=+e.target.value;render();});
+  $('limb').addEventListener('change',function(e){state.limb=e.target.checked;render();});
+  $('limbU').addEventListener('input',function(e){state.u=+e.target.value;render();});
+  $('noise').addEventListener('change',function(e){state.noise=e.target.checked;render();});
+  $('noiseLvl').addEventListener('input',function(e){state.noisePpm=+e.target.value;render();});
+  $('guessRp').addEventListener('input',function(e){challenge.guess.rp=+e.target.value;renderChallenge();});
+  $('guessP').addEventListener('input',function(e){challenge.guess.period=+e.target.value;renderChallenge();});
+  $('newChallenge').addEventListener('click',function(){newChallenge();});
+  $('scoreBtn').addEventListener('click',scoreChallenge);
+  $('revealBtn').addEventListener('click',revealChallenge);
+  $('playBtn').addEventListener('click',function(){
+    state.playing=!state.playing;
+    this.textContent=state.playing?'⏸ 暫停':'▶ 播放';this.classList.toggle('on',state.playing);});
+  $('speedBtn').addEventListener('click',function(){
+    state.speed=state.speed>=4?0.5:state.speed*2;
+    this.textContent='速度 ×'+state.speed;});
+  newChallenge(mulberry32(20261214));
+  loadPreset('熱木星');
+  var last=0;
+  function tick(ts){
+    if(state.playing && ts-last>33){
+      last=ts;
+      // one orbit ~ 14 s at x1 regardless of true period (schematic)
+      state.phase=((state.phase+0.0024*state.speed+0.5)%1)-0.5;
+      drawScene();
+    }
+    if(window.requestAnimationFrame) window.requestAnimationFrame(tick);
+  }
+  if(window.requestAnimationFrame) window.requestAnimationFrame(tick);
+}
+init(); // script is at end of body: DOM above is parsed
+
+window.__app={RS_EARTH:RS_EARTH,depth:depth,depthPpm:depthPpm,semiMajorAU:semiMajorAU,
+  durationHours:durationHours,flatDurationHours:flatDurationHours,fluxAt:fluxAt,
+  generateLightCurve:generateLightCurve,residualRms:residualRms,scoreFit:scoreFit,
+  periodFromSlider:periodFromSlider,sliderFromPeriod:sliderFromPeriod,
+  PRESETS:PRESETS,state:state,challenge:challenge,loadPreset:loadPreset,
+  newChallenge:newChallenge,scoreChallenge:scoreChallenge,revealChallenge:revealChallenge,
+  guessParams:guessParams,render:render,mulberry32:mulberry32};
+</script>
+</body>
+</html>
